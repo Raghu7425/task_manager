@@ -34,19 +34,29 @@ public class TestRunner {
     private static int failed;
 
     public static void main(String[] args) {
-        crud();
-        validation();
-        errorShape();
-        aiCreation();
-        badModelOutput();
-        missingKey();
-        ruleBasedParser();
-        subtasks();
-        breakdown();
-        idempotency();
-        query();
-        observer();
-
+        Runnable[] groups = {
+            TestRunner::crud,
+            TestRunner::validation,
+            TestRunner::errorShape,
+            TestRunner::aiCreation,
+            TestRunner::badModelOutput,
+            TestRunner::missingKey,
+            TestRunner::ruleBasedParser,
+            TestRunner::subtasks,
+            TestRunner::breakdown,
+            TestRunner::idempotency,
+            TestRunner::query,
+            TestRunner::observer
+        };
+        String[] names = {"crud", "validation", "errorShape", "aiCreation", "badModelOutput", "missingKey", "ruleBasedParser", "subtasks", "breakdown", "idempotency", "query", "observer"};
+        for (int i = 0; i < groups.length; i++) {
+            try {
+                groups[i].run();
+            } catch (Exception e) {
+                // A crash is a failure, but it must not stop the remaining groups.
+                check(names[i] + " crashed: " + e, false);
+            }
+        }
         System.out.println();
         System.out.println("Passed: " + passed + ", Failed: " + failed);
         if (failed > 0) System.exit(1);

@@ -22,6 +22,7 @@ src/
   event/       TaskEventListener, ConsoleLogListener, AuditTrailListener
   exception/   ApiException and its subclasses, FieldIssue
 test/testing/  TestRunner, FakeLlmClient, FaultyLlmClient
+test/firstdraft/  FirstDraftTestRunner (the unedited AI first draft, kept for the critique)
 ```
 
 Dependencies point inward through interfaces: `TaskApi -> TaskService -> TaskRepository / TaskParser / BreakdownStrategy`. The service never names a concrete class.
@@ -306,18 +307,25 @@ Why this way:
 
 ## Testing: what the AI-generated tests missed
 
-The first AI-generated checklist covered the happy path for each operation plus one validation error. Reviewing it against the brief showed these gaps, which were added to `TestRunner`:
+I asked an AI assistant (Claude, in Claude Code) to generate a test checklist and a `TestRunner` from the Step 9 brief and my `TaskApi` method signatures, without showing it my own tests. The prompt, the checklist and the unedited result are kept in [`docs/ai-first-draft/`](docs/ai-first-draft/) and [`test/firstdraft/FirstDraftTestRunner.java`](test/firstdraft/FirstDraftTestRunner.java). Full results: [`docs/ai-first-draft/RESULTS.md`](docs/ai-first-draft/RESULTS.md).
 
-* **Dates:** only `2026-02-30` was tested. Added non-leap `2026-02-29`, leap `2028-02-29`, the century rules (`2000-02-29` valid, `2100-02-29` invalid), `2026-04-31`, month 13, and wrong formats (`2026/01/01`, `2026-1-1`).
-* **Case sensitivity:** `"TRUE"` and `"high"` were not tested; the brief says *exactly* `"true"`/`"false"` and `LOW|MEDIUM|HIGH`.
-* **Multiple errors at once:** added a check that all five issues are reported in one response.
-* **Error shape:** added checks that `code` and `message` are strings and that `error` is the only top-level key, for both 400 and 404.
-* **Bad model output:** the AI tests used only a good fake. Added `FaultyLlmClient` modes for empty title, impossible date, malformed text, wrong JSON type (`"title": 42`), timeout, a null reply and unknown recurrence. Each must give 502 **and** leave the repository empty.
-* **Idempotency:** added same key with a different body (422), same key across different operations (422), failed request not stored so the fixed retry succeeds, the fake is called only once on a repeated key, and a failed model call *is* retried.
-* **Breakdown atomicity:** added a reply where one line is valid and the next is not; none may be saved.
-* **Subtasks:** added subtask of a subtask, breakdown of a subtask, and unknown parent.
-* **Pagination:** added a page beyond the last page (200, empty list), page 0, size 0, and empty results (`totalPages` 0).
-* **Observer:** added a check that a failed create fires no event and that a removed listener gets nothing.
-* **Isolation:** tests share the singleton repository, so each group now calls `clear()` first and uses a fixed "today" (2026-11-27) so date tests do not depend on the real calendar.
+**First run: 18 of 18 passed.** That looked fine, so I checked it harder.
 
-Result: 142 checks, all passing, with no key and no network.
+**What was wrong with it**
+
+1. **It used the real LLM.** The draft wired in `ParserFactory.defaultClient()`, so with my `.env` it quietly called Groq over the internet. With an invalid key, tests 13 and 16 failed. The brief says tests must work without a key or internet.
+2. **It only tested the happy path of the AI features.** There were no fakes, so "bad model output gives 502 and saves nothing" was never tested. That is the most important rule in Step 4.
+3. **Weak assertions.** "Page size 2 returns at most 2 items" passes even if the page is empty. "Error has an error object" doesn't check that `code` and `message` are strings or that `details` is a list. "Same key returns same id" doesn't check that only one task exists.
+4. **Missing cases from the brief:** same key with a different request (422), a failed request not being stored, a subtask of a subtask, deleting a parent removes its subtasks, leap years, `completed = "yes"`, page 0, a page beyond the last, a missing key giving 503, and a breakdown with one bad line.
+5. **Order-dependent tests.** It assumed task ids 1 and 2 and shared the singleton repository without clearing it, so the delete test had to be moved to the end to avoid breaking the others.
+
+**Proof: I planted 8 real bugs, one at a time.** The AI draft caught only 1 of them (empty pagination). My final `TestRunner` caught all 8. They included deleting a parent leaving its subtasks behind, accepting `2026-02-29`, saving bad model output instead of returning 502, and accepting a reused key with a different request.
+
+**What I changed**
+
+* Added `FakeLlmClient` (fixed reply, counts calls) and `FaultyLlmClient` (empty title, impossible date, malformed text, wrong JSON type, timeout, bad breakdown lines). They are plugged in through `ParserFactory`, so no test touches the network.
+* Each test group clears the repository and idempotency store and uses a fixed "today" (2026-11-27), so tests don't depend on order or on the real date.
+* Added the missing cases above, plus checks that bad output saves nothing and that a repeated key never calls the fake twice.
+* The critique also caught a problem in my own final runner: under two of the planted bugs it crashed with an exception and skipped the remaining tests. Each group now runs in `try/catch`, and a crash is reported as a FAIL.
+
+Result: 142 checks, all passing, with no key and no network. Breakpoints in `LlmTaskParser.parse` and `LlmBreakdownStrategy.breakDown` show the raw model reply and the parsed values.
