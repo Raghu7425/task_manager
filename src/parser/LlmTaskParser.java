@@ -20,13 +20,15 @@ public class LlmTaskParser implements TaskParser {
                 Today's date is %s. Resolve relative dates such as "tomorrow" or "next Friday" from it.
 
                 Reply with ONLY one JSON object, no markdown, no explanation, with exactly these keys:
-                {"title": string, "description": string, "dueDate": string or null, "recurrence": string or null}
+                {"title": string, "description": string, "dueDate": string or null, "recurrence": string or null, "priority": string}
 
                 Rules:
                 - title: short imperative phrase, at most 60 characters, never empty.
                 - description: one sentence restating the request, never empty.
                 - dueDate: the first due date in YYYY-MM-DD format, or null if no date is implied.
                 - recurrence: one of "DAILY", "WEEKLY", "MONTHLY", "YEARLY", or null if it does not repeat.
+                - priority: "HIGH" if the request says urgent, important, ASAP or similar; "LOW" if it says
+                  whenever, someday or no rush; otherwise "MEDIUM".
 
                 Request: <<<%s>>>
                 """.formatted(today, text);
@@ -50,7 +52,8 @@ public class LlmTaskParser implements TaskParser {
                 stringField(json, "title"),
                 stringField(json, "description"),
                 stringField(json, "dueDate"),
-                stringField(json, "recurrence"));
+                upperOrNull(stringField(json, "recurrence")),
+                upperOrNull(stringField(json, "priority")));
     }
 
     /** Models sometimes wrap JSON in ``` fences or add a sentence; keep only the outer object. */
@@ -60,6 +63,11 @@ public class LlmTaskParser implements TaskParser {
         int end = reply.lastIndexOf('}');
         if (start < 0 || end < start) throw new IllegalArgumentException("no JSON object");
         return reply.substring(start, end + 1);
+    }
+
+    /** Models often reply "monthly" or "High"; normalise case before validation. */
+    private static String upperOrNull(String value) {
+        return value == null ? null : value.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     private static String stringField(Map<String, Object> json, String key) {

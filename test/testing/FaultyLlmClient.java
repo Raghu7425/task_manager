@@ -23,7 +23,7 @@ public class FaultyLlmClient implements LlmClient {
             case MALFORMED -> "Sure! Here is your task: title = Pay rent";
             case WRONG_TYPE -> "{\"title\":42,\"description\":\"x\",\"dueDate\":null,\"recurrence\":null}";
             case TIMEOUT -> throw new LlmException("Model call timed out");
-            case BAD_BREAKDOWN_LINE -> "Book flights|Compare prices\nthis line has no separator";
+            case BAD_BREAKDOWN_LINE -> "Book flights|Compare prices\nBook hotel|Near|the beach";
             case EMPTY_BREAKDOWN_TITLE -> "Book flights|Compare prices\n|Missing title";
         };
     }

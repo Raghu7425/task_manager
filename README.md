@@ -235,13 +235,15 @@ You convert a user's request into a task for a to-do app.
 Today's date is {today}. Resolve relative dates such as "tomorrow" or "next Friday" from it.
 
 Reply with ONLY one JSON object, no markdown, no explanation, with exactly these keys:
-{"title": string, "description": string, "dueDate": string or null, "recurrence": string or null}
+{"title": string, "description": string, "dueDate": string or null, "recurrence": string or null, "priority": string}
 
 Rules:
 - title: short imperative phrase, at most 60 characters, never empty.
 - description: one sentence restating the request, never empty.
 - dueDate: the first due date in YYYY-MM-DD format, or null if no date is implied.
 - recurrence: one of "DAILY", "WEEKLY", "MONTHLY", "YEARLY", or null if it does not repeat.
+- priority: "HIGH" if the request says urgent, important, ASAP or similar; "LOW" if it says
+  whenever, someday or no rush; otherwise "MEDIUM".
 
 Request: <<<{text}>>>
 ```
@@ -251,6 +253,8 @@ Why this way:
 * **Today's date** is included because the model does not know it, and "next Friday" is meaningless without it.
 * **"ONLY one JSON object"** and an explicit key list keep the reply machine-readable. The parser still strips code fences and surrounding text, because models do not always obey.
 * **Exact formats and a closed list for recurrence** match what the validator accepts, so a well-behaved model never produces a 502.
+* **Priority from wording** so "it's urgent" becomes HIGH instead of being ignored.
+* **Tolerant of case:** the parser upper-cases `recurrence` and `priority` before validation, because models often reply `"monthly"`. Anything still outside the allowed values is a 502.
 * **`<<< >>>` delimiters** separate the user's text from the instructions, which makes it harder for the text to override them.
 
 ### Breakdown (`LlmBreakdownStrategy.buildPrompt`)
@@ -271,7 +275,8 @@ Why this way:
 
 * **`title|description` per line** can be parsed with `split` and `indexOf`, with no JSON needed.
 * **2 to 6 subtasks** keeps results useful and bounded.
-* **No numbering, no extra `|`, no extra text** removes the common ways a reply breaks the format. Any line that still breaks it makes the whole breakdown fail with 502, and nothing is saved.
+* **No numbering, no extra `|`, no extra text** removes the common ways a reply breaks the format.
+* **Defensive parsing anyway:** lines without `|` (such as "Here are the subtasks:") are skipped, and leading `1.`, `2)`, `-`, `*` markers are stripped. A line with more than one `|`, an empty title, or a reply with no subtask lines at all makes the whole breakdown fail with 502, and nothing is saved.
 
 ## Testing: what the AI-generated tests missed
 
@@ -289,4 +294,4 @@ The first AI-generated checklist covered the happy path for each operation plus 
 * **Observer:** added a check that a failed create fires no event and that a removed listener gets nothing.
 * **Isolation:** tests share the singleton repository, so each group now calls `clear()` first and uses a fixed "today" (2026-11-27) so date tests do not depend on the real calendar.
 
-Result: 133 checks, all passing, with no key and no network.
+Result: 142 checks, all passing, with no key and no network.

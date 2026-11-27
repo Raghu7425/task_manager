@@ -42,10 +42,11 @@ public class LlmBreakdownStrategy implements BreakdownStrategy {
         }
         List<TaskRequest> items = new ArrayList<>();
         for (String rawLine : reply.split("\n")) {
-            String line = rawLine.trim();
-            if (line.isEmpty()) continue;
+            String line = stripListMarker(rawLine.trim());
+            // Skip blank lines and chatty lines such as "Here are the subtasks:".
+            if (line.isEmpty() || line.indexOf('|') < 0) continue;
             int bar = line.indexOf('|');
-            if (bar < 0 || line.indexOf('|', bar + 1) >= 0) {
+            if (line.indexOf('|', bar + 1) >= 0) {
                 throw new BadGatewayException("Model reply line is not title|description: " + line);
             }
             String title = line.substring(0, bar).trim();
@@ -55,5 +56,10 @@ public class LlmBreakdownStrategy implements BreakdownStrategy {
         }
         if (items.isEmpty()) throw new BadGatewayException("Model returned no subtasks");
         return items;
+    }
+
+    /** Removes list markers models add despite instructions: "1. ", "2) ", "- ", "* ", "• ". */
+    static String stripListMarker(String line) {
+        return line.replaceFirst("^(\\d+[.)]|[-*•])\\s+", "");
     }
 }

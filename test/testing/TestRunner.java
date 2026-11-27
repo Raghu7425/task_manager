@@ -200,6 +200,13 @@ public class TestRunner {
         checkStatus("null reply gives 502", api.createTaskFromText("x", null), 502);
         api = freshApi(ParserType.LLM, new FakeLlmClient("{\"title\":\"T\",\"description\":\"D\",\"recurrence\":\"HOURLY\"}"));
         checkStatus("unknown recurrence gives 502", api.createTaskFromText("x", null), 502);
+        api = freshApi(ParserType.LLM, new FakeLlmClient("Sure!\n{\"title\":\"Pay\",\"description\":\"Pay rent\",\"dueDate\":null,\"recurrence\":\"monthly\",\"priority\":\"high\"}"));
+        ApiResponse lower = api.createTaskFromText("pay rent monthly, urgent", null);
+        checkStatus("lowercase recurrence/priority accepted", lower, 201);
+        check("recurrence normalised to MONTHLY", "MONTHLY".equals(body(lower).get("recurrence")));
+        check("priority taken from model", "HIGH".equals(body(lower).get("priority")));
+        api = freshApi(ParserType.LLM, new FakeLlmClient("{\"title\":\"T\",\"description\":\"D\",\"priority\":\"CRITICAL\"}"));
+        checkStatus("unknown priority gives 502", api.createTaskFromText("x", null), 502);
     }
 
     private static void missingKey() {
@@ -265,6 +272,15 @@ public class TestRunner {
             checkStatus("breakdown " + mode + " gives 502", api.breakDownTask(p, null), 502);
             check("breakdown " + mode + " saves none", REPO.findAll().size() == 1);
         }
+        api = freshApi(ParserType.LLM, new FakeLlmClient("Here are the subtasks:\n1. Book flights|Compare prices\n2) Book hotel|Near beach\n- Pack|Clothes\n* Go|Leave home"));
+        ApiResponse messy = api.breakDownTask(id(api.createTask(valid("T"), null)), null);
+        checkStatus("preamble and list markers tolerated", messy, 201);
+        List<?> subs = (List<?>) body(messy).get("subtasks");
+        check("four subtasks from messy reply", subs.size() == 4);
+        check("numbering stripped from title", "Book flights".equals(((Map<?, ?>) subs.get(0)).get("title")));
+        check("bullet stripped from title", "Pack".equals(((Map<?, ?>) subs.get(2)).get("title")));
+        api = freshApi(ParserType.LLM, new FakeLlmClient("Sorry, I cannot help with that."));
+        checkStatus("reply with no subtask lines gives 502", api.breakDownTask(id(api.createTask(valid("T"), null)), null), 502);
         api = freshApi(ParserType.LLM, new FakeLlmClient("   "));
         checkStatus("blank breakdown reply gives 502", api.breakDownTask(id(api.createTask(valid("T"), null)), null), 502);
 
