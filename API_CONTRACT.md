@@ -1,23 +1,32 @@
 # API Contract
 
-Every operation is a method on `api.TaskApi` and returns an `ApiResponse` with an integer `status` and a JSON body. Operations never throw.
+This file explains how to talk to the task manager: what each operation needs, what it gives back, and what happens when something goes wrong.
 
-## Data types
+There is no web server. Every operation is a normal Java method on `TaskApi`. Each one returns an `ApiResponse`, which has two parts:
 
-### TaskRequest (input)
+- a **status code** (like 200 or 404), the same numbers a real web API would use
+- a **body**, which looks like JSON
 
-All values are strings so the server decides what is valid.
+None of these methods throw exceptions at you. If something fails, you get an error response back instead.
 
-| Field | Required | Rule |
+---
+
+## What a task looks like
+
+### Sending a task in (`TaskRequest`)
+
+Every field is a plain String, even `completed`. That's on purpose: the app checks the values itself and tells you exactly what's wrong.
+
+| Field | Do I have to send it? | What's allowed |
 |---|---|---|
-| `title` | yes | not empty or blank |
-| `description` | yes | not empty or blank |
-| `completed` | yes | exactly `"true"` or `"false"` |
-| `dueDate` | no | a real calendar date, `YYYY-MM-DD` (leap years checked) |
-| `priority` | no | `LOW`, `MEDIUM` or `HIGH` (default `MEDIUM`) |
-| `recurrence` | no | `DAILY`, `WEEKLY`, `MONTHLY` or `YEARLY` |
+| `title` | Yes | Any text, but not empty or just spaces |
+| `description` | Yes | Any text, but not empty or just spaces |
+| `completed` | Yes | Exactly `"true"` or `"false"` (lowercase) |
+| `dueDate` | No | A real date written as `YYYY-MM-DD`. `2026-02-30` is rejected, and leap years are checked |
+| `priority` | No | `LOW`, `MEDIUM` or `HIGH`. If you leave it out, you get `MEDIUM` |
+| `recurrence` | No | `DAILY`, `WEEKLY`, `MONTHLY` or `YEARLY` |
 
-### Task (output)
+### Getting a task back
 
 ```json
 {
@@ -32,101 +41,145 @@ All values are strings so the server decides what is valid.
 }
 ```
 
-`dueDate`, `parentId` and `recurrence` may be `null`.
+`dueDate`, `parentId` and `recurrence` can be `null`. `parentId` is only filled in when the task is a subtask.
 
-### Page (output of listTasks)
+---
 
-```json
-{ "items": [Task, ...], "page": 1, "size": 10, "totalItems": 7, "totalPages": 1 }
-```
+## The operations
 
-A page past the last page returns `200` with `items: []`.
+### Create a task: `createTask(request, idempotencyKey)`
 
-### Subtask list
+Makes a new task. The `idempotencyKey` is optional (pass `null` if you don't need it). See [Safe retries](#safe-retries) below.
 
-```json
-{ "parentId": 7, "subtasks": [Task, ...] }
-```
+- **201**: the task was created. You get the new task back.
+- **400**: something in the request is invalid. Every problem is listed at once, so you can fix them all in one go.
+- **422**: you reused an idempotency key with a different request.
 
-## Operations
+### Get one task: `getTask(id)`
 
-### createTask(TaskRequest request, String idempotencyKey)
-Creates a top-level task.
-* `201` Task
-* `400 VALIDATION_ERROR` invalid fields (all issues listed)
-* `422 IDEMPOTENCY_CONFLICT` key reused with a different request
+- **200**: here's the task.
+- **404**: no task has that id.
 
-### getTask(int id)
-* `200` Task
-* `404 NOT_FOUND`
+### Update a task: `updateTask(id, request)`
 
-### updateTask(int id, TaskRequest request)
-Replaces title, description, completed, dueDate, priority and recurrence. `parentId` is kept.
-* `200` Task
-* `400 VALIDATION_ERROR`
-* `404 NOT_FOUND`
+Replaces the task's title, description, completed, due date, priority and recurrence with what you send. If the task is a subtask, it stays attached to its parent.
 
-### completeTask(int id)
-Sets `completed` to true. Completing an already completed task returns it unchanged.
-* `200` Task
-* `404 NOT_FOUND`
+- **200**: here's the updated task.
+- **400**: the new values are invalid.
+- **404**: no task has that id.
 
-### deleteTask(int id)
-Deletes the task and all of its subtasks.
-* `200` `{ "deletedIds": [8, 9, 7] }`
-* `404 NOT_FOUND`
+### Mark a task done: `completeTask(id)`
 
-### listTasks(TaskQuery query)
-Applies every filter (AND), then sorts, then pages. Defaults: sort by id, page 1, size 10.
+Sets `completed` to true. If the task is already done, nothing changes and you just get it back.
 
-Filters: `CompletedFilter`, `PriorityFilter`, `TextSearchFilter` (case-insensitive, title and description), `DueBeforeFilter`, `TopLevelOnlyFilter`.
-Sorts: `SortById`, `SortByDueDate` (no date last), `SortByPriority` (HIGH first), `SortByTitle`, `DescendingSort(any)`.
+- **200**: here's the task.
+- **404**: no task has that id.
 
-* `200` Page
-* `400 VALIDATION_ERROR` `page < 1`, or `size` outside 1..100
+### Delete a task: `deleteTask(id)`
 
-### createTaskFromText(String text, String idempotencyKey)
-Sends the text and today's date to the configured `TaskParser`. The result is validated with the same rules as `TaskRequest`.
-* `201` Task
-* `400 VALIDATION_ERROR` text is null or blank
-* `422 IDEMPOTENCY_CONFLICT`
-* `502 BAD_GATEWAY` the model failed, timed out, replied with something unreadable, or its values failed validation (details list the bad fields). Nothing is saved.
-* `503 SERVICE_UNAVAILABLE` `LLM_API_KEY` is not set
+Deletes the task. **If it has subtasks, they are deleted too.** The response tells you every id that was removed.
 
-### createSubtask(int parentId, TaskRequest request)
-* `201` Task with `parentId` set
-* `400 VALIDATION_ERROR` invalid fields, or the parent is itself a subtask
-* `404 NOT_FOUND` parent does not exist
+- **200**: `{ "deletedIds": [8, 9, 7] }`
+- **404**: no task has that id.
 
-### listSubtasks(int parentId)
-* `200` Subtask list
-* `404 NOT_FOUND`
+### List and search tasks: `listTasks(query)`
 
-### breakDownTask(int id, String idempotencyKey)
-Asks the configured `BreakdownStrategy` for subtasks. Every item is validated first; either all are saved or none.
-* `201` Subtask list (only the new subtasks)
-* `400 VALIDATION_ERROR` the task is itself a subtask
-* `404 NOT_FOUND`
-* `422 IDEMPOTENCY_CONFLICT`
-* `502 BAD_GATEWAY` model failed, or any item is invalid (details use `subtasks[i].field`)
-* `503 SERVICE_UNAVAILABLE`
+You describe what you want with a `TaskQuery`. It works in this order:
 
-## Idempotency
+1. **Filter**: keep only the tasks that match *all* the filters you added.
+2. **Sort**: put them in order.
+3. **Page**: return one page of results.
 
-`createTask`, `createTaskFromText` and `breakDownTask` accept an optional key (`null` means no protection).
+If you don't set anything, you get page 1, 10 tasks per page, sorted by id (oldest first).
 
-| Situation | Result |
+**Filters you can use**
+
+| Filter | What it keeps |
 |---|---|
-| New key | Runs the operation. Stores the response only if it is 2xx. |
-| Same key, same request | Returns the stored response. Nothing is created; the parser is not called. |
-| Same key, different request (or different operation) | `422 IDEMPOTENCY_CONFLICT` |
-| Same key after a failed request | Runs again, so the client can fix the input and retry. |
+| `CompletedFilter(true/false)` | Done or not-done tasks |
+| `PriorityFilter(HIGH)` | Tasks with that priority |
+| `TextSearchFilter("rent")` | Tasks with that word in the title or description (case doesn't matter) |
+| `DueBeforeFilter(date)` | Tasks due on or before that date |
+| `TopLevelOnlyFilter()` | Leaves out subtasks |
 
-The fingerprint is the operation name plus every request field joined into one string.
+**Sort orders you can use**
 
-## Error response
+| Sort | Order |
+|---|---|
+| `SortById` | Oldest first (default) |
+| `SortByDueDate` | Soonest first. Tasks with no date go last |
+| `SortByPriority` | HIGH, then MEDIUM, then LOW |
+| `SortByTitle` | A to Z |
+| `DescendingSort(anySort)` | Flips any of the above |
 
-Every error, from every operation, has exactly this shape. `code` and `message` are always strings; `details` is always a list (possibly empty).
+**What you get back**
+
+```json
+{ "items": [ ...tasks... ], "page": 1, "size": 10, "totalItems": 7, "totalPages": 1 }
+```
+
+- **200**: here's the page. Asking for a page past the end isn't an error. You just get an empty `items` list.
+- **400**: `page` is less than 1, or `size` isn't between 1 and 100.
+
+### Create a task from plain English: `createTaskFromText(text, idempotencyKey)`
+
+You write something like *"Remind me to pay rent on the 1st of every month"*. The app sends it to the AI model along with today's date, so phrases like "tomorrow" or "next Friday" can be worked out.
+
+**The app never trusts the model blindly.** Whatever comes back goes through exactly the same checks as a task you typed in yourself. If the model gets something wrong, like an empty title or a date that doesn't exist, nothing is saved.
+
+- **201**: the task was created.
+- **400**: the text you sent was empty.
+- **422**: you reused an idempotency key with a different request.
+- **502**: the AI let us down. It failed, took too long, replied with something unreadable, or gave values that didn't pass the checks. The `details` list says which fields were bad. Nothing is saved.
+- **503**: the AI can't be used right now, usually because `LLM_API_KEY` isn't set or the provider rejected it.
+
+### Add a subtask: `createSubtask(parentId, request)`
+
+Creates a task that belongs to another task. Subtasks only go one level deep: a subtask can't have its own subtasks.
+
+- **201**: the subtask was created, with `parentId` filled in.
+- **400**: the values are invalid, or the parent is already a subtask.
+- **404**: the parent task doesn't exist.
+
+### See a task's subtasks: `listSubtasks(parentId)`
+
+- **200**: `{ "parentId": 7, "subtasks": [ ...tasks... ] }`
+- **404**: the parent task doesn't exist.
+
+### Break a big task into steps: `breakDownTask(id, idempotencyKey)`
+
+Asks the AI (or the offline splitter) to turn one task into smaller subtasks. Every suggested subtask is checked first. **Either all of them are saved, or none are.** You'll never end up with half a breakdown.
+
+- **201**: `{ "parentId": 7, "subtasks": [ ...only the new subtasks... ] }`
+- **400**: the task is already a subtask, so it can't be broken down further.
+- **404**: no task has that id.
+- **422**: you reused an idempotency key with a different request.
+- **502**: the AI failed, or at least one suggested subtask was invalid. The `details` list says which one, for example `subtasks[1].title`. Nothing is saved.
+- **503**: the AI can't be used right now.
+
+---
+
+## Safe retries
+
+Networks drop and people double-click. If a "create" request is sent twice, you don't want two tasks.
+
+`createTask`, `createTaskFromText` and `breakDownTask` take an optional **idempotency key**. It's any string you choose, like `"order-42"`. Send the same key when you retry the same request.
+
+| What happens | What you get |
+|---|---|
+| First time using this key | The operation runs normally. If it succeeds, the response is remembered. |
+| Same key, same request | You get the remembered response. Nothing new is created, and the AI isn't called again. |
+| Same key, **different** request | **422**. The key is already taken by something else. |
+| Same key, but the first try failed | It runs again. Failures aren't remembered, so you can fix your input and retry with the same key. |
+| No key (`null`) | No protection. Every call creates something new. |
+
+To tell whether two requests are "the same", the app joins the operation name and every field value into one string and compares them.
+
+---
+
+## When something goes wrong
+
+Every error, from every operation, looks exactly like this:
 
 ```json
 {
@@ -138,11 +191,21 @@ Every error, from every operation, has exactly this shape. `code` and `message` 
 }
 ```
 
-| Status | Code | Exception | When |
-|---|---|---|---|
-| 400 | `VALIDATION_ERROR` | `ValidationException` | Invalid input, bad paging, subtask of a subtask |
-| 404 | `NOT_FOUND` | `NotFoundException` | Unknown task id |
-| 422 | `IDEMPOTENCY_CONFLICT` | `ConflictException` | Idempotency key reused with a different request |
-| 500 | `INTERNAL_ERROR` | any other exception | Unexpected failure; no internals are exposed |
-| 502 | `BAD_GATEWAY` | `BadGatewayException` | LLM call failed or timed out, or its output was invalid |
-| 503 | `SERVICE_UNAVAILABLE` | `ServiceUnavailableException` | `LLM_API_KEY` missing |
+- `code` is a short, fixed label your code can check.
+- `message` is a sentence for humans.
+- `details` lists each problem field. It's an empty list `[]` when there's nothing field-specific to say.
+
+`code` and `message` are always strings, and `details` is always a list, so you never have to guess the shape.
+
+### All the error codes
+
+| Status | Code | What it means |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | You sent something invalid: a bad field, a bad page number, or a subtask under a subtask. |
+| 404 | `NOT_FOUND` | There's no task with that id. |
+| 422 | `IDEMPOTENCY_CONFLICT` | That idempotency key was already used for a different request. |
+| 500 | `INTERNAL_ERROR` | Something unexpected broke inside the app. No internal details are shown. |
+| 502 | `BAD_GATEWAY` | The AI model failed, timed out, or gave an answer that didn't pass the checks. |
+| 503 | `SERVICE_UNAVAILABLE` | The AI can't be reached, usually because `LLM_API_KEY` is missing or wrong. |
+
+A simple way to remember them: **4xx means the request needs fixing**, **500 means the app broke**, and **502/503 mean the AI is the problem**.
