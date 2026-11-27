@@ -22,7 +22,7 @@ public class AnthropicLlmClient implements LlmClient {
     private final HttpClient http;
 
     public AnthropicLlmClient(String apiKey) {
-        this(apiKey, System.getenv().getOrDefault("LLM_MODEL", DEFAULT_MODEL));
+        this(apiKey, Env.get("LLM_MODEL") == null ? DEFAULT_MODEL : Env.get("LLM_MODEL"));
     }
 
     public AnthropicLlmClient(String apiKey, String model) {
@@ -36,8 +36,8 @@ public class AnthropicLlmClient implements LlmClient {
         if (apiKey == null || apiKey.isBlank()) {
             throw new ServiceUnavailableException("LLM_API_KEY is not set");
         }
-        String body = "{\"model\":" + quote(model) + ",\"max_tokens\":1024,"
-                + "\"messages\":[{\"role\":\"user\",\"content\":" + quote(prompt) + "}]}";
+        String body = "{\"model\":" + JsonText.quote(model) + ",\"max_tokens\":1024,"
+                + "\"messages\":[{\"role\":\"user\",\"content\":" + JsonText.quote(prompt) + "}]}";
         HttpRequest request = HttpRequest.newBuilder(URI.create(URL))
                 .timeout(Duration.ofSeconds(30))
                 .header("content-type", "application/json")
@@ -74,23 +74,5 @@ public class AnthropicLlmClient implements LlmClient {
         } catch (RuntimeException e) {
             throw new LlmException("Could not read model reply", e);
         }
-    }
-
-    private static String quote(String s) {
-        StringBuilder sb = new StringBuilder("\"");
-        for (char c : s.toCharArray()) {
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
-                    else sb.append(c);
-                }
-            }
-        }
-        return sb.append('"').toString();
     }
 }

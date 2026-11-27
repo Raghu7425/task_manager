@@ -10,13 +10,25 @@ public final class ParserFactory {
     private ParserFactory() { }
 
     public static boolean hasApiKey() {
-        String key = System.getenv(API_KEY_ENV);
+        String key = Env.get(API_KEY_ENV);
         return key != null && !key.isBlank();
     }
 
-    /** Real client using LLM_API_KEY. If the key is missing, calls fail with 503. */
+    /**
+     * Real client using LLM_API_KEY (from the environment or .env). The provider comes from
+     * LLM_PROVIDER (groq or anthropic), or is detected from the key prefix. If the key is
+     * missing, calls fail with 503.
+     */
     public static LlmClient defaultClient() {
-        return new AnthropicLlmClient(System.getenv(API_KEY_ENV));
+        String key = Env.get(API_KEY_ENV);
+        String provider = Env.get("LLM_PROVIDER");
+        if (provider == null) provider = key != null && key.startsWith("gsk_") ? "groq" : "anthropic";
+        String model = Env.get("LLM_MODEL");
+        if (provider.equalsIgnoreCase("groq")) {
+            return new OpenAiCompatibleLlmClient(OpenAiCompatibleLlmClient.GROQ_URL, key,
+                    model == null ? OpenAiCompatibleLlmClient.GROQ_MODEL : model);
+        }
+        return new AnthropicLlmClient(key);
     }
 
     public static TaskParser createParser(ParserType type, LlmClient client) {

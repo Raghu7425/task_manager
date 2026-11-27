@@ -4,7 +4,7 @@ A task manager in plain Java 17. An LLM turns plain English, such as *"Remind me
 
 It works like a REST API with no web framework: every operation is a method on `TaskApi` that returns an `ApiResponse` with a status code (200, 201, 400, 404, 422, 500, 502, 503) and a JSON-style body. The same service classes could later sit behind Spring Boot endpoints without changes.
 
-No external libraries are used. The HTTP call uses `java.net.http.HttpClient`, and JSON is read by the small `SimpleJson` helper.
+No external libraries are used. The HTTP call uses `java.net.http.HttpClient` (Groq or Anthropic), and JSON is read by the small `SimpleJson` helper.
 
 ## Package structure
 
@@ -46,15 +46,38 @@ In IntelliJ, mark `src` and `test` as source roots and run `app.Main` or `testin
 
 ### LLM key
 
-The app reads the key with `System.getenv("LLM_API_KEY")` and calls the Anthropic Messages API. The model defaults to `claude-haiku-5-5`; set `LLM_MODEL` to change it.
+The key is read with `Env.get("LLM_API_KEY")`, which checks `System.getenv` first and then a local `.env` file. `.env` is in `.gitignore`; never commit it.
 
-```bash
-export LLM_API_KEY=your-key-here
+```
+# .env (project root)
+LLM_API_KEY=your-key-here
+# optional
+LLM_PROVIDER=groq        # groq or anthropic; detected from the key prefix if omitted
+LLM_MODEL=openai/gpt-oss-120b
 ```
 
+| Provider | Key prefix | Client | Default model |
+|---|---|---|---|
+| Groq (free tier) | `gsk_` | `OpenAiCompatibleLlmClient` | `openai/gpt-oss-120b` |
+| Anthropic | `sk-ant-` | `AnthropicLlmClient` | `claude-haiku-5-5` |
+
+`OpenAiCompatibleLlmClient` also works with OpenRouter, OpenAI or a local Ollama by passing a different URL. Adding a provider means writing one more `LlmClient`; the parsers and service do not change.
+
 * Key present: `Main` uses the LLM parser and breakdown strategy.
-* Key missing: `Main` falls back to the rule-based ones. If an LLM parser is used anyway, operations return **503** in the error shape instead of crashing (`Main` shows this).
-* Never commit a key. `.env` files are in `.gitignore`.
+* Key missing: `Main` falls back to the rule-based ones. If an LLM parser is used anyway, operations return **503** in the error shape instead of crashing (`Main` shows this). A key the provider rejects also gives 503.
+
+### Real run (Groq, `openai/gpt-oss-120b`)
+
+```
+createTaskFromText("Remind me to pay rent on the 1st of every month")
+-> 201 {"id":5,"title":"Pay rent on the 1st","description":"Remind me to pay rent on the 1st of every month.","completed":false,"dueDate":"2026-12-01","priority":"MEDIUM","parentId":null,"recurrence":"MONTHLY"}
+
+createTaskFromText("Call the dentist tomorrow")
+-> 201 {"id":6,"title":"Call the dentist","description":"Call the dentist tomorrow.","completed":false,"dueDate":"2026-11-28","priority":"MEDIUM","parentId":null,"recurrence":null}
+
+breakDownTask(7)   // "Plan trip": Book flights, reserve hotel and pack bags
+-> 201 {"parentId":7,"subtasks":[{"id":9,"title":"Research destinations",...},{"id":10,"title":"Book flights",...},{"id":11,"title":"Reserve hotel",...},{"id":12,"title":"Create itinerary",...},{"id":13,"title":"Pack bags",...}]}
+```
 
 ## API operations
 
