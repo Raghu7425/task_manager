@@ -76,7 +76,7 @@ createTaskFromText("Call the dentist tomorrow")
 -> 201 {"id":6,"title":"Call the dentist","description":"Call the dentist tomorrow.","completed":false,"dueDate":"2026-11-28","priority":"MEDIUM","parentId":null,"recurrence":null}
 
 breakDownTask(7)   // "Plan trip": Book flights, reserve hotel and pack bags
--> 201 {"parentId":7,"subtasks":[{"id":9,"title":"Research destinations",...},{"id":10,"title":"Book flights",...},{"id":11,"title":"Reserve hotel",...},{"id":12,"title":"Create itinerary",...},{"id":13,"title":"Pack bags",...}]}
+-> 201 {"parentId":7,"subtasks":[{"id":9,"title":"Research destinations","description":"Identify travel dates, preferred airlines, and accommodation preferences based on budget and interests","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":10,"title":"Book flights","description":"Search for and purchase airline tickets that match the travel dates and budget, confirming reservation details","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":11,"title":"Reserve hotel","description":"Select and book suitable lodging, ensuring availability, location convenience, and required amenities","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":12,"title":"Create itinerary","description":"Outline daily activities, transportation options, and reservation confirmations for a smooth travel experience","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":13,"title":"Pack bags","description":"Gather clothing, toiletries, travel documents, and essentials, organizing them according to the trip’s duration and activities","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null}]}
 ```
 
 ## API operations
@@ -176,7 +176,7 @@ api.createSubtask(7, new TaskRequest("Renew passport", "Check expiry date", "fal
 api.breakDownTask(7, "breakdown-7");
 ```
 ```
-201 {"parentId":7,"subtasks":[{"id":9,"title":"Book flights",...},{"id":10,"title":"Reserve hotel",...},{"id":11,"title":"Pack bags",...}]}
+201 {"parentId":7,"subtasks":[{"id":9,"title":"Book flights","description":"Part of: Plan trip","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":10,"title":"Reserve hotel","description":"Part of: Plan trip","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":11,"title":"Pack bags","description":"Part of: Plan trip","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null}]}
 ```
 
 **listSubtasks**
@@ -184,7 +184,7 @@ api.breakDownTask(7, "breakdown-7");
 api.listSubtasks(7);
 ```
 ```
-200 {"parentId":7,"subtasks":[{"id":8,"title":"Renew passport",...},{"id":9,...},{"id":10,...},{"id":11,...}]}
+200 {"parentId":7,"subtasks":[{"id":8,"title":"Renew passport","description":"Check expiry date","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":9,"title":"Book flights","description":"Part of: Plan trip","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":10,"title":"Reserve hotel","description":"Part of: Plan trip","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null},{"id":11,"title":"Pack bags","description":"Part of: Plan trip","completed":false,"dueDate":null,"priority":"HIGH","parentId":7,"recurrence":null}]}
 ```
 
 **deleteTask** (parent with subtasks)
@@ -197,11 +197,14 @@ api.deleteTask(7);
 
 **Idempotent retry and conflict**
 ```java
-api.createTask(gym, "abc");   // 201 {"id":12,...}
-api.createTask(gym, "abc");   // 201 {"id":12,...}  same response, no new task
-api.createTask(other, "abc"); // 422
+TaskRequest gym = new TaskRequest("Gym", "Leg day", "false", "2026-11-30", "MEDIUM");
+api.createTask(gym, "abc");   // first call
+api.createTask(gym, "abc");   // retry: same response, no new task
+api.createTask(new TaskRequest("Gym", "Arm day", "false", "2026-11-30", "MEDIUM"), "abc");   // different body
 ```
 ```
+201 {"id":12,"title":"Gym","description":"Leg day","completed":false,"dueDate":"2026-11-30","priority":"MEDIUM","parentId":null,"recurrence":null}
+201 {"id":12,"title":"Gym","description":"Leg day","completed":false,"dueDate":"2026-11-30","priority":"MEDIUM","parentId":null,"recurrence":null}
 422 {"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Idempotency key 'abc' was already used with a different request","details":[]}}
 ```
 
@@ -214,7 +217,7 @@ api.listTasks(TaskQuery.builder()
         .page(1).size(3).build());
 ```
 ```
-200 {"items":[{"id":6,"title":"Call the dentist",...},{"id":12,"title":"Gym",...},{"id":1,"title":"Pay rent",...}],"page":1,"size":3,"totalItems":7,"totalPages":3}
+200 {"items":[{"id":6,"title":"Call the dentist","description":"Call the dentist tomorrow","completed":false,"dueDate":"2026-11-28","priority":"MEDIUM","parentId":null,"recurrence":null},{"id":12,"title":"Gym","description":"Leg day","completed":false,"dueDate":"2026-11-30","priority":"MEDIUM","parentId":null,"recurrence":null},{"id":1,"title":"Pay rent","description":"Transfer rent to landlord","completed":false,"dueDate":"2026-12-01","priority":"HIGH","parentId":null,"recurrence":null}],"page":1,"size":3,"totalItems":7,"totalPages":3}
 ```
 
 ## Design patterns
